@@ -1,0 +1,91 @@
+name: Auto-Sync & Build Thunderbird Add-on
+
+on:
+  schedule:
+    - cron: '0 6 * * *' # Prüft täglich um 06:00 UTC auf neue Releases
+  workflow_dispatch:    # Ermöglicht manuellen Start per Klick
+
+permissions:
+  contents: write
+
+env:
+  MY_USER: "Yh4HEvoZks"
+  REPO_NAME: "accountcolors"
+  ADDON_ID: "accountcolors@gazhay"
+
+jobs:
+  build-update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout eigenes Repo
+        uses: actions/checkout@v4
+
+      - name: Prüfe neuestes Upstream-Release
+        id: upstream
+        run: |
+          API_URL="https://github.com{{ env.REPO_NAME }}/releases/latest"
+          LATEST_TAG=$(curl -s "$API_URL" | jq -r .tag_name)
+          echo "tag=$LATEST_TAG" >> $GITHUB_OUTPUT
+          if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upstream-Code holen & Manifest patchen
+        if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
+        run: |
+          UPSTREAM_GIT="https://github.com{{ env.REPO_NAME }}.git"
+          git remote add upstream "$UPSTREAM_GIT"
+          git fetch upstream --tags
+          git checkout -B dev upstream/dev
+
+          # update_url und konsistente Versionsnummer in manifest.json schreiben
+          UPDATE_URL="https://githubusercontent.com{{ env.MY_USER }}/${{ env.REPO_NAME }}/dev/updates.json"
+          VERSION=$(jq -r .version manifest.json)
+          echo "version=$VERSION" >> $GITHUB_ENV
+
+          jq --arg url "$UPDATE_URL" '
+            if .browser_specific_settings.gecko then
+              .browser_specific_settings.gecko.update_url = $url
+            else
+              .applications.gecko.update_url = $url
+            end
+          ' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
+
+          # Add-on als .xpi packen (ohne .git und .github Ordner)
+          zip -r accountcolors.xpi . -x "*.git*" "*.github*" "*.DS_Store*"
+
+      - name: Eigenes GitHub Release erstellen
+        if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
+        run: |
+          gh release create "${{ steps.upstream.outputs.tag }}" accountcolors.xpi \
+            --title "Auto-Sync: ${{ steps.upstream.outputs.tag }}" \
+            --notes "Automatischer Build mit aktiviertem Thunderbird Auto-Update."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: updates.json aktualisieren
+        if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
+        run: |
+          git checkout dev
+          git show origin/dev:updates.json > updates.json || echo '{"addons":{}}' > updates.json
+
+          TAG="${{ steps.upstream.outputs.tag }}"
+          XPI_URL="https://github.com{{ env.MY_USER }}/${{ env.REPO_NAME }}/releases/download/${TAG}/accountcolors.xpi"
+
+          jq --arg id "${{ env.ADDON_ID }}" --arg ver "$VERSION" --arg link "$XPI_URL" '
+            .addons[$id].updates = [{
+              "version": $ver,
+              "update_link": $link,
+              "applications": { "gecko": { "strict_min_version": "115.0" } }
+            }]
+          ' updates.json > updates.tmp && mv updates.tmp updates.json
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@https://github.com"
+          git add updates.json
+          git commit -m "Update updates.json auf Version $VERSION"
+          git push origin dev
