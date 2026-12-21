@@ -90,13 +90,17 @@ jobs:
       - name: updates.json aktualisieren
         if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
         run: |
-          git checkout dev
-          git show origin/dev:updates.json > updates.json || echo '{"addons":{}}' > updates.json
+          # Setzt den Arbeitsbereich sauber auf den aktuellen Stand deines eigenen Forks zurück
+          git reset --hard HEAD
+          git clean -fd
+          git checkout -B dev origin/dev
 
           TAG="${{ steps.upstream.outputs.tag }}"
+          VER="${{ env.version }}"
           XPI_URL="${PROTO}://${DOM_GH}.${TLD}/${MY_USER}/${REPO_NAME}/releases/download/${TAG}/accountcolors.xpi"
 
-          jq --arg id "${ADDON_ID}" --arg ver "$VERSION" --arg link "$XPI_URL" '
+          # Schreibt die neue Version und den Download-Link in deine bestehende updates.json
+          jq --arg id "${ADDON_ID}" --arg ver "$VER" --arg link "$XPI_URL" '
             .addons[$id].updates = [{
               "version": $ver,
               "update_link": $link,
@@ -104,8 +108,9 @@ jobs:
             }]
           ' updates.json > updates.tmp && mv updates.tmp updates.json
 
+          # Speichert die geänderte updates.json dauerhaft in deinem Repository
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.${DOM_GH}.${TLD}"
           git add updates.json
-          git commit -m "Update updates.json auf Version $VERSION"
+          git commit -m "Update updates.json auf Version $VER"
           git push origin dev
