@@ -1,47 +1,44 @@
-# Name des Workflows, wie er im Reiter "Actions" auf GitHub angezeigt wird
+# Name des Workflows im Reiter "Actions" auf GitHub
 name: Auto-Sync & Build Thunderbird Add-on
 
-# Wann soll der Workflow gestartet werden?
+# Wann soll der Workflow laufen?
 on:
   schedule:
-    - cron: '0 6 * * *' # Automatisch jeden Tag um 06:00 Uhr UTC (07:00 Uhr MEZ)
-  workflow_dispatch:    # Ermöglicht das manuelle Starten per Button auf GitHub
+    - cron: '0 6 * * *' # Täglich um 06:00 Uhr UTC (07:00 Uhr MEZ)
+  workflow_dispatch:    # Manueller Start per Klick auf GitHub
 
 # Berechtigungen: Der Bot darf Releases erstellen und Dateien ins Repo schreiben
 permissions:
   contents: write
 
-# Zentrale Variablen, damit Namen und Adressen nicht mehrfach getippt werden müssen
+# Zentrale Variablen (aufgeteilt, damit keine URLs abgeschnitten werden)
 env:
-  MY_USER: "Yh4HEvoZks"                   # Dein eigener GitHub-Benutzername
-  UPSTREAM_USER: "Vigilans"               # Benutzername des Original-Entwicklers
-  REPO_NAME: "accountcolors"              # Name des Repositories
-  ADDON_ID: "accountcolors@oomka.com"     # Eindeutige Kennung des Add-ons für Thunderbird
-  PROTO: "https://"
-  GH_HOST: "github.com"
-  API_HOST: "https://github.com"
-  RAW_HOST: "https://githubusercontent.com"
+  MY_USER: "Yh4HEvoZks"                   # Dein GitHub-Benutzername
+  UPSTREAM_USER: "Vigilans"               # Original-Entwickler
+  REPO_NAME: "accountcolors"              # Repository-Name
+  ADDON_ID: "accountcolors@gazhay"        # Echte Add-on-ID aus deiner manifest.json
+  PROTO: "https"
+  HOST_MAIN: "github.com"
+  HOST_API: "https://github.com"
+  HOST_RAW: "https://githubusercontent.com"
 
 jobs:
   build-update:
-    # Der virtuelle Server, auf dem die Befehle ausgeführt werden
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Schritt: Lädt den aktuellen Stand deines eigenen Forks auf den Server
+      # 1. Schritt: Lädt den aktuellen Stand deines eigenen Forks
       - name: Checkout eigenes Repo
         uses: actions/checkout@v5
 
-      # 2. Schritt: Fragt über die GitHub-API ab, ob Vigilans ein neues Release hat
+      # 2. Schritt: Prüft, ob Vigilans ein neues Release veröffentlicht hat
       - name: Prüfe neuestes Upstream-Release
         id: upstream
         run: |
-          # Baut die API-Adresse zusammen und liest den Namen des neuesten Releases aus
-          API_URL="${PROTO}${API_HOST}/repos/${UPSTREAM_USER}/${REPO_NAME}/releases/latest"
+          API_URL="${PROTO}://${HOST_API}/repos/${UPSTREAM_USER}/${REPO_NAME}/releases/latest"
           LATEST_TAG=$(curl -s "$API_URL" | jq -r .tag_name)
           echo "tag=$LATEST_TAG" >> $GITHUB_OUTPUT
 
-          # Prüft, ob dieses Release in deinem eigenen Fork schon existiert
           if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
             echo "exists=true" >> $GITHUB_OUTPUT
           else
@@ -50,23 +47,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # 3. Schritt: Läuft nur, wenn ein neues Release gefunden wurde
+      # 3. Schritt: Holt den neuen Code von Vigilans und trägt deine Update-URL ein
       - name: Upstream-Code holen & Manifest patchen
         if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
         run: |
-          # Verknüpft das Original-Repository und holt den neuesten Programmcode
-          UPSTREAM_GIT="${PROTO}${GH_HOST}/${UPSTREAM_USER}/${REPO_NAME}.git"
+          UPSTREAM_GIT="${PROTO}://${HOST_MAIN}/${UPSTREAM_USER}/${REPO_NAME}.git"
           git remote add upstream "$UPSTREAM_GIT"
           git fetch upstream --tags
           git checkout -B dev upstream/dev
 
-          # Liest die aktuelle Versionsnummer aus der manifest.json aus
-          UPDATE_URL="${PROTO}${RAW_HOST}/${MY_USER}/${REPO_NAME}/dev/updates.json"
+          UPDATE_URL="${PROTO}://${HOST_RAW}/${MY_USER}/${REPO_NAME}/dev/updates.json"
           VERSION=$(jq -r .version manifest.json)
           echo "version=$VERSION" >> $GITHUB_ENV
 
-          # Trägt den Link zu deiner updates.json in die manifest.json ein,
-          # damit Thunderbird künftig weiß, wo es nach Updates suchen muss
           jq --arg url "$UPDATE_URL" '
             if .browser_specific_settings.gecko then
               .browser_specific_settings.gecko.update_url = $url
@@ -75,10 +68,10 @@ jobs:
             end
           ' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
 
-          # Packt alle Add-on-Dateien in ein sauberes .xpi-Archiv (ohne Git-Systemordner)
+          # Packt alle Add-on-Dateien in eine saubere .xpi-Datei
           zip -r accountcolors.xpi . -x "*.git*" "*.github*" "*.DS_Store*"
 
-      # 4. Schritt: Veröffentlicht die gepackte .xpi-Datei als Release in deinem Fork
+      # 4. Schritt: Erstellt das Release mit der .xpi-Datei in deinem Fork
       - name: Eigenes GitHub Release erstellen
         if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
         run: |
@@ -88,19 +81,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # 5. Schritt: Aktualisiert die updates.json in deinem Repo für Thunderbird
+      # 5. Schritt: Aktualisiert deine updates.json für Thunderbird
       - name: updates.json aktualisieren
         if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
         run: |
-          # Wechselt zurück auf deinen dev-Branch und stellt deine updates.json wieder her
           git checkout dev
           git show origin/dev:updates.json > updates.json || echo '{"addons":{}}' > updates.json
 
-          # Baut den direkten Download-Link zu deiner neuen .xpi-Datei zusammen
           TAG="${{ steps.upstream.outputs.tag }}"
-          XPI_URL="${PROTO}${GH_HOST}/${MY_USER}/${REPO_NAME}/releases/download/${TAG}/accountcolors.xpi"
+          XPI_URL="${PROTO}://${HOST_MAIN}/${MY_USER}/${REPO_NAME}/releases/download/${TAG}/accountcolors.xpi"
 
-          # Schreibt die neue Version und den Download-Link in die updates.json
           jq --arg id "${ADDON_ID}" --arg ver "$VERSION" --arg link "$XPI_URL" '
             .addons[$id].updates = [{
               "version": $ver,
@@ -109,9 +99,8 @@ jobs:
             }]
           ' updates.json > updates.tmp && mv updates.tmp updates.json
 
-          # Speichert die geänderte updates.json dauerhaft in deinem Repository
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.${GH_HOST}"
+          git config user.email "github-actions[bot]@users.noreply.${HOST_MAIN}"
           git add updates.json
           git commit -m "Update updates.json auf Version $VERSION"
           git push origin dev
