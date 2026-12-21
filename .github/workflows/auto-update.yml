@@ -72,16 +72,17 @@ jobs:
 
           # Packt alle Add-on-Dateien in eine saubere .xpi-Datei
           zip -r accountcolors.xpi . -x "*.git*" "*.github*" "*.DS_Store*"
-
-      # 4. Schritt: Erstellt das Release mit der .xpi-Datei in deinem Fork
+        # 4. Schritt: Erstellt das Release mit der .xpi-Datei in deinem Fork
       - name: Eigenes GitHub Release erstellen
         if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
         run: |
+          gh release delete "${{ steps.upstream.outputs.tag }}" --yes --cleanup-tag || true
           gh release create "${{ steps.upstream.outputs.tag }}" accountcolors.xpi \
             --title "Auto-Sync: ${{ steps.upstream.outputs.tag }}" \
             --notes "Automatischer Build mit aktiviertem Thunderbird Auto-Update."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 
       # 5. Schritt: Aktualisiert deine updates.json für Thunderbird
       - name: updates.json aktualisieren
