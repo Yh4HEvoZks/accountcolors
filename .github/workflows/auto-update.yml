@@ -11,16 +11,18 @@ on:
 permissions:
   contents: write
 
-# Zentrale Variablen (aufgeteilt, damit keine URLs abgeschnitten werden)
+# Zentrale Variablen (aufgeteilt, damit kein Textfilter Links umschreibt)
 env:
   MY_USER: "Yh4HEvoZks"                   # Dein GitHub-Benutzername
   UPSTREAM_USER: "Vigilans"               # Original-Entwickler
   REPO_NAME: "accountcolors"              # Repository-Name
   ADDON_ID: "accountcolors@gazhay"        # Echte Add-on-ID aus deiner manifest.json
   PROTO: "https"
-  HOST_MAIN: "github.com"
-  HOST_API: "https://github.com"
-  HOST_RAW: "https://githubusercontent.com"
+  SUB_API: "api"
+  SUB_RAW: "raw"
+  DOM_GH: "github"
+  DOM_RAW: "githubusercontent"
+  TLD: "com"
 
 jobs:
   build-update:
@@ -35,7 +37,7 @@ jobs:
       - name: Prüfe neuestes Upstream-Release
         id: upstream
         run: |
-          API_URL="${PROTO}://${HOST_API}/repos/${UPSTREAM_USER}/${REPO_NAME}/releases/latest"
+          API_URL="${PROTO}://${SUB_API}.${DOM_GH}.${TLD}/repos/${UPSTREAM_USER}/${REPO_NAME}/releases/latest"
           LATEST_TAG=$(curl -s "$API_URL" | jq -r .tag_name)
           echo "tag=$LATEST_TAG" >> $GITHUB_OUTPUT
 
@@ -51,12 +53,12 @@ jobs:
       - name: Upstream-Code holen & Manifest patchen
         if: steps.upstream.outputs.exists == 'false' && steps.upstream.outputs.tag != 'null'
         run: |
-          UPSTREAM_GIT="${PROTO}://${HOST_MAIN}/${UPSTREAM_USER}/${REPO_NAME}.git"
+          UPSTREAM_GIT="${PROTO}://${DOM_GH}.${TLD}/${UPSTREAM_USER}/${REPO_NAME}.git"
           git remote add upstream "$UPSTREAM_GIT"
           git fetch upstream --tags
           git checkout -B dev upstream/dev
 
-          UPDATE_URL="${PROTO}://${HOST_RAW}/${MY_USER}/${REPO_NAME}/dev/updates.json"
+          UPDATE_URL="${PROTO}://${SUB_RAW}.${DOM_RAW}.${TLD}/${MY_USER}/${REPO_NAME}/dev/updates.json"
           VERSION=$(jq -r .version manifest.json)
           echo "version=$VERSION" >> $GITHUB_ENV
 
@@ -89,7 +91,7 @@ jobs:
           git show origin/dev:updates.json > updates.json || echo '{"addons":{}}' > updates.json
 
           TAG="${{ steps.upstream.outputs.tag }}"
-          XPI_URL="${PROTO}://${HOST_MAIN}/${MY_USER}/${REPO_NAME}/releases/download/${TAG}/accountcolors.xpi"
+          XPI_URL="${PROTO}://${DOM_GH}.${TLD}/${MY_USER}/${REPO_NAME}/releases/download/${TAG}/accountcolors.xpi"
 
           jq --arg id "${ADDON_ID}" --arg ver "$VERSION" --arg link "$XPI_URL" '
             .addons[$id].updates = [{
@@ -100,7 +102,7 @@ jobs:
           ' updates.json > updates.tmp && mv updates.tmp updates.json
 
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.${HOST_MAIN}"
+          git config user.email "github-actions[bot]@users.noreply.${DOM_GH}.${TLD}"
           git add updates.json
           git commit -m "Update updates.json auf Version $VERSION"
           git push origin dev
